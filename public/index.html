@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#10111b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<meta name="description" content="SHIVAM AI MUSIC STUDIO">
+<title>SHIVAM AI MUSIC STUDIO</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<header>
+  <h1>SHIVAM AI MUSIC STUDIO</h1>
+  <p>Global Music Creation Platform</p>
+</header>
+<div class="pwa-tools">
+  <button id="installBtn" type="button">Install App</button>
+  <p id="networkStatus" role="status" aria-live="polite">Connection जाँची जा रही है...</p>
+  <div id="updateBanner" hidden>
+    <span>SHIVAM AI का नया Update उपलब्ध है।</span>
+    <button id="updateBtn" type="button">Update Now</button>
+  </div>
+</div>
+<main>
+  <section class="panel">
+    <h2>Music Studio</h2>
+    <p>अपना म्यूजिक बनाने की शुरुआत करें।</p>
+    <label for="songName">Project Name</label>
+    <input id="songName" maxlength="80" placeholder="अपने गाने का नाम लिखें">
+    <label for="genre">Music Genre</label>
+    <select id="genre">
+      <option>Hip-Hop</option><option>Rap</option><option>Trap</option>
+      <option>Drill</option><option>Sad</option><option>Romantic</option>
+      <option>Lo-fi</option><option>Pop</option><option>Rock</option>
+      <option>EDM</option><option>Qawwali</option><option>Ghazal</option>
+      <option>Classical</option><option>Folk</option><option>Bhajan</option>
+    </select>
+
+    <label for="lyrics">Song Lyrics</label>
+    <textarea id="lyrics" rows="8" maxlength="12000"
+      placeholder="अपने गाने के बोल यहाँ लिखें..."></textarea>
+
+    <label for="language">Song Language</label>
+    <select id="language">
+      <option>Hindi</option><option>English</option>
+      <option>Hinglish</option><option>Urdu</option>
+      <option>Punjabi</option><option>Marathi</option>
+      <option>Bengali</option><option>Tamil</option>
+      <option>Telugu</option><option>Other</option>
+    </select>
+
+    <label for="mood">Song Mood</label>
+    <select id="mood">
+      <option>Emotional</option><option>Happy</option>
+      <option>Romantic</option><option>Sad</option>
+      <option>Energetic</option><option>Peaceful</option>
+      <option>Devotional</option><option>Motivational</option>
+      <option>Dark</option><option>Party</option>
+    </select>
+
+    <label for="duration">Song Duration</label>
+    <select id="duration">
+      <option value="1">1 minute (test)</option>
+      <option value="3">3 minutes</option>
+      <option value="5" selected>5 minutes</option>
+      <option value="10">10 minutes</option>
+      <option value="15">15 minutes</option>
+      <option value="20">20 minutes</option>
+      <option value="30">30 minutes</option>
+    </select>
+
+    <button id="saveBtn">Save Project</button>
+    <button id="generateBtn" type="button">Generate Song</button>
+    <p id="status" role="status" aria-live="polite">
+      AI generation के लिए GPU Worker आवश्यक है।
+    </p>
+    <p><a href="/login.html">Login / Register</a></p>
+  </section>
+  <section class="panel">
+    <h2>Storage Manager</h2>
+    <p>Browser storage की उपलब्ध जानकारी:</p>
+    <p id="storage">Checking...</p>
+    <button id="refreshStorage">Refresh Storage</button>
+  </section>
+  <section class="panel">
+    <h2>Saved Projects</h2>
+    <div id="projects">अभी कोई प्रोजेक्ट नहीं।</div>
+  </section>
+</main>
+<footer>SHIVAM AI MUSIC STUDIO · Foundation Build</footer>
+<script src="/js/app.js"></script>
+</body>
+</html>

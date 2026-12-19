@@ -1,0 +1,14 @@
+{
+  "name": "shivam-ai-music-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SHIVAM AI MUSIC STUDIO",
+  "scripts": {
+    "test": "node --test --test-concurrency=1",
+    "start": "node src/server.js",
+    "check": "node --check src/server.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

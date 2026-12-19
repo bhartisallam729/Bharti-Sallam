@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111827">
+  <title>SHIVAM AI MUSIC STUDIO - Account</title>
+  <link rel="stylesheet" href="/css/login.css">
+  <script src="/js/login.js" defer></script>
+</head>
+<body>
+  <main class="panel">
+    <h1>SHIVAM AI MUSIC STUDIO</h1>
+    <p class="subtitle">Create your account or sign in</p>
+
+    <section id="account-status" class="status" aria-live="polite">Checking session...</section>
+
+    <div id="forms">
+      <nav class="tabs" aria-label="Account options">
+        <button type="button" id="show-login" class="active">Login</button>
+        <button type="button" id="show-register">Create account</button>
+      </nav>
+
+      <form id="login-form">
+        <h2>Welcome back</h2>
+        <label for="login-email">Email</label>
+        <input id="login-email" type="email" autocomplete="email" maxlength="254" required>
+        <label for="login-password">Password</label>
+        <input id="login-password" type="password" autocomplete="current-password" maxlength="128" required>
+        <button class="primary" type="submit">Login</button>
+      </form>
+
+      <form id="register-form" hidden>
+        <h2>Create account</h2>
+        <label for="register-email">Email</label>
+        <input id="register-email" type="email" autocomplete="email" maxlength="254" required>
+        <label for="register-password">Password</label>
+        <input id="register-password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+        <small>At least 12 characters, including uppercase, lowercase and a number.</small>
+        <button class="primary" type="submit">Create account</button>
+      </form>
+
+      <button type="button" id="logout" class="secondary" hidden>Logout</button>
+    </div>
+    <p id="message" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>
