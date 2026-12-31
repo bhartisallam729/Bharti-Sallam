@@ -32,10 +32,35 @@ function showProjects() {
     return;
   }
 
-  list.forEach(project => {
+  list.forEach((project, idx) => {
     const item = document.createElement('div');
     item.className = 'project';
-    item.textContent = `${project.name} — ${project.genre}`;
+    item.textContent = `${project.name} — ${project.genre} `;
+    const chhota = 'font-size:11px;padding:2px 8px;margin-left:6px;border-radius:8px;';
+    const dl = document.createElement('button');
+    dl.textContent = 'Download';
+    dl.style.cssText = chhota;
+    dl.onclick = () => {
+      const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = (project.name || 'project').replace(/[^a-zA-Z0-9-_ ]/g, '') + '.json';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    };
+    item.appendChild(dl);
+    const del = document.createElement('button');
+    del.textContent = 'Delete';
+    del.style.cssText = chhota;
+    del.onclick = () => {
+      if (del.textContent !== 'Pakka Delete?') { del.textContent = 'Pakka Delete?'; setTimeout(() => { del.textContent = 'Delete'; }, 4000); return; }
+      const ab = getProjects();
+      ab.splice(idx, 1);
+      try { localStorage.setItem(KEY, JSON.stringify(ab)); } catch (e) {}
+      showProjects();
+      if (typeof showStorage === 'function') showStorage();
+    };
+    item.appendChild(del);
     box.appendChild(item);
   });
 }
@@ -50,10 +75,14 @@ function showStorage() {
   }
 
   navigator.storage.estimate().then(info => {
-    const used = (info.usage || 0) / 1048576;
-    const quota = (info.quota || 0) / 1048576;
+    let lsBytes = 0;
+    try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); lsBytes += (k.length + (localStorage.getItem(k) || '').length) * 2; } } catch (e) {}
+    const bytes = Math.max(info.usage || 0, lsBytes);
+    const usedTxt = bytes < 1048576 ? (bytes / 1024).toFixed(1) + ' KB' : (bytes / 1048576).toFixed(2) + ' MB';
+    const quotaBytes = info.quota || 0;
+    const tb = b => (b / 1099511627776).toFixed(4) + ' TB';
     box.textContent =
-      `Used: ${used.toFixed(2)} MB | Available quota: ${quota.toFixed(2)} MB`;
+      `Used: ${usedTxt} | Khali jagah: ${tb(Math.max(quotaBytes - bytes, 0))} | Kul quota: ${tb(quotaBytes)}`;
   }).catch(() => {
     box.textContent = 'Storage जानकारी उपलब्ध नहीं।';
   });
@@ -114,9 +143,226 @@ if (saveBtn) {
 }
 
 const generateBtn = document.getElementById('generateBtn');
+const jobProgress = document.getElementById('jobProgress');
+const jobProgressBar = document.getElementById('jobProgressBar');
+const jobStage = document.getElementById('jobStage');
+const jobResult = document.getElementById('jobResult');
+const jobAudio = document.getElementById('jobAudio');
+const jobDownload = document.getElementById('jobDownload');
+
+const ACTIVE_JOB_KEY = 'shivam_music_active_job';
+let activeJobId = null;
+let pollTimer = null;
+let pollingInProgress = false;
+
+function saveActiveJob(id) {
+  try {
+    if (id) sessionStorage.setItem(ACTIVE_JOB_KEY, id);
+    else sessionStorage.removeItem(ACTIVE_JOB_KEY);
+  } catch {}
+}
+
+function readActiveJob() {
+  try {
+    const id = sessionStorage.getItem(ACTIVE_JOB_KEY);
+    return typeof id === 'string' &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function stopPolling(clearSaved = false) {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+
+  if (clearSaved) {
+    saveActiveJob(null);
+    activeJobId = null;
+  }
+
+  if (generateBtn) generateBtn.disabled = false;
+}
+
+function showProgress(job) {
+  if (jobProgress) jobProgress.hidden = false;
+
+  if (jobProgressBar) {
+    jobProgressBar.value = Number.isInteger(job.progress)
+      ? Math.max(0, Math.min(100, job.progress))
+      : 0;
+  }
+
+  if (jobStage) {
+    jobStage.textContent =
+      'स्थिति: ' + String(job.stage || job.status || 'processing') +
+      ' · ' + (jobProgressBar ? jobProgressBar.value : 0) + '%';
+  }
+}
+
+function showCompleted(jobId) {
+  if (jobProgressBar) jobProgressBar.value = 100;
+
+  if (jobStage) {
+    jobStage.textContent = 'Audio validation सफल। गाना तैयार है।';
+  }
+
+  const audioUrl =
+    '/api/jobs/' + encodeURIComponent(jobId) + '/audio';
+
+  if (jobAudio) {
+    jobAudio.src = audioUrl;
+    jobAudio.load();
+  }
+
+  if (jobDownload) {
+    jobDownload.href = audioUrl;
+    jobDownload.download = 'shivam-song-' + jobId;
+  }
+
+  if (jobResult) jobResult.hidden = false;
+
+  setStatus('गाना तैयार है। अब आप सुन और डाउनलोड कर सकते हैं।');
+  stopPolling(true);
+}
+
+function schedulePoll(jobId) {
+  if (activeJobId !== jobId) return;
+
+  if (pollTimer !== null) clearTimeout(pollTimer);
+
+  pollTimer = setTimeout(() => {
+    pollTimer = null;
+    pollJob(jobId);
+  }, 2500);
+}
+
+async function pollJob(jobId) {
+  if (activeJobId !== jobId || pollingInProgress) return;
+
+  pollingInProgress = true;
+
+  try {
+    const response = await fetch(
+      '/api/jobs/' + encodeURIComponent(jobId),
+      {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' }
+      }
+    );
+
+    let result;
+
+    try {
+      result = await response.json();
+    } catch {
+      throw new Error('Job status का valid JSON नहीं मिला।');
+    }
+
+    if (response.status === 401) {
+      setStatus('Session समाप्त है। Login करके Studio फिर खोलें।');
+      stopPolling(false);
+      return;
+    }
+
+    if (response.status === 404) {
+      setStatus('यह Job उपलब्ध नहीं है या आपके account से संबंधित नहीं है।');
+      stopPolling(true);
+      return;
+    }
+
+    if (!response.ok) {
+      throw new Error(result.error || 'Job status उपलब्ध नहीं है।');
+    }
+
+    // Server returns { ok: true, job: {...} }
+    const job = result && result.job;
+
+    if (!job || job.id !== jobId) {
+      throw new Error('Server Job Response सत्यापित नहीं हुआ।');
+    }
+
+    showProgress(job);
+
+    if (job.status === 'completed') {
+      if (job.audioAvailable === true) {
+        showCompleted(jobId);
+        return;
+      }
+
+      throw new Error(
+        'Completion बताई गई, लेकिन validated audio उपलब्ध नहीं है।'
+      );
+    }
+
+    if (job.status === 'failed') {
+      setStatus(job.error || 'Generation असफल हुई। गाना तैयार नहीं हुआ।');
+      stopPolling(true);
+      return;
+    }
+
+    if (!['queued', 'running'].includes(job.status)) {
+      throw new Error('Server से अनजान Job status मिला।');
+    }
+
+    setStatus(
+      'Generation चल रही है। Job: ' + jobId +
+      ' · ' + job.status + ' · ' +
+      (Number.isInteger(job.progress) ? job.progress : 0) + '%'
+    );
+
+    schedulePoll(jobId);
+  } catch (error) {
+    if (activeJobId === jobId) {
+      setStatus(
+        'Status check में अस्थायी समस्या: ' +
+        String(error.message || error) +
+        ' · दोबारा कोशिश होगी।'
+      );
+      schedulePoll(jobId);
+    }
+  } finally {
+    pollingInProgress = false;
+  }
+}
+
+function startPolling(jobId) {
+  if (typeof jobId !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(jobId)) {
+    setStatus('Server ने invalid Job ID दिया।');
+    return;
+  }
+
+  stopPolling(false);
+  activeJobId = jobId;
+  saveActiveJob(jobId);
+
+  if (generateBtn) generateBtn.disabled = true;
+  if (jobResult) jobResult.hidden = true;
+
+  if (jobAudio) {
+    jobAudio.pause();
+    jobAudio.removeAttribute('src');
+    jobAudio.load();
+  }
+
+  if (jobProgress) jobProgress.hidden = false;
+
+  setStatus('Job स्वीकार हुई। GPU Worker की स्थिति जाँची जा रही है।');
+  pollJob(jobId);
+}
 
 if (generateBtn) {
   generateBtn.addEventListener('click', async () => {
+    if (activeJobId) {
+      setStatus('पहले चल रही Job पूरी होने दें।');
+      return;
+    }
+
     const request = collectSongRequest();
 
     if (!request.songName) {
@@ -136,8 +382,8 @@ if (generateBtn) {
 
     if (!Number.isInteger(request.durationMinutes) ||
         request.durationMinutes < 1 ||
-        request.durationMinutes > 30) {
-      setStatus('Song duration 1 से 30 मिनट के बीच चुनें।');
+        request.durationMinutes > 39) {
+      setStatus('Song duration 1 से 39 मिनट के बीच चुनें।');
       return;
     }
 
@@ -148,13 +394,16 @@ if (generateBtn) {
       const response = await fetch('/api/jobs', {
         method: 'POST',
         credentials: 'same-origin',
+        cache: 'no-store',
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
         },
         body: JSON.stringify({ request })
       });
 
       let result;
+
       try {
         result = await response.json();
       } catch {
@@ -179,29 +428,40 @@ if (generateBtn) {
       }
 
       if (!response.ok) {
-        setStatus(result.error || result.message ||
-          `Generation request असफल: HTTP ${response.status}`);
+        setStatus(
+          result.error || result.message ||
+          'Generation request असफल: HTTP ' + response.status
+        );
         return;
       }
 
       if (response.status === 202 &&
           result.jobId &&
           ['queued', 'running'].includes(result.status)) {
-        setStatus(
-          `Job स्वीकार हुआ: ${result.jobId} (${result.status}). ` +
-          'यह अभी तैयार गाना नहीं है।'
-        );
+        startPolling(result.jobId);
         return;
       }
 
-      setStatus('Worker का response मिला, लेकिन job की स्थिति सत्यापित नहीं हुई।');
+      setStatus('Worker response मिला, लेकिन Job स्वीकार होना सत्यापित नहीं हुआ।');
     } catch (error) {
-      setStatus(`Request पूरी नहीं हुई: ${error.message}`);
+      setStatus('Request पूरी नहीं हुई: ' + error.message);
     } finally {
-      generateBtn.disabled = false;
+      if (!activeJobId) generateBtn.disabled = false;
     }
   });
 }
+
+// Restore a previously active job after a page refresh.
+const restoredJobId = readActiveJob();
+
+if (restoredJobId) {
+  startPolling(restoredJobId);
+}
+
+window.addEventListener('pagehide', () => {
+  if (pollTimer !== null) clearTimeout(pollTimer);
+  pollTimer = null;
+});
 
 const refreshStorage = document.getElementById('refreshStorage');
 
@@ -320,3 +580,9 @@ if ('serviceWorker' in navigator) {
     }
   });
 }
+
+;(function(){function banao(){if(document.getElementById('gpuBox')||document.getElementById('gpuBox2'))return;var d=document.createElement('div');d.id='gpuBox2';d.style.cssText='position:fixed;top:70px;right:10px;z-index:2147483647';d.innerHTML='<button style="background:#00c853;color:#fff;border:3px solid #fff;border-radius:30px;padding:14px 18px;font-size:17px;font-weight:bold">GPU CHALU KARO</button>';d.onclick=function(){fetch('/api/gpu/chalu').then(r=>r.text()).then(t=>alert(t)).catch(e=>alert(e))};document.body.appendChild(d)}setInterval(banao,1000);banao()})();
+
+;(function(){function banao(){if(document.getElementById('gpuHaalBox'))return;var d=document.createElement('div');d.id='gpuHaalBox';d.style.cssText='position:fixed;top:130px;right:10px;z-index:2147483647;background:#111;color:#fff;border:2px solid #fff;border-radius:16px;padding:10px 14px;font-size:15px;font-weight:bold';d.textContent='GPU haal dekh raha hu...';d.onclick=dekho;document.body.appendChild(d);dekho();setInterval(dekho,15000)}
+function dekho(){fetch('/api/gpu/status').then(r=>r.json()).then(x=>{var d=document.getElementById('gpuHaalBox');function t(n,g){return n+': '+(g.judaa?'CHALU JUDA HAI':(g.kaggle==='running'?'CHAL RAHA, JUDA NAHI':'BAND'))}d.innerHTML=t('GPU 1',x.gpu1)+'<br>'+t('GPU 2',x.gpu2);d.style.cssText='position:fixed;top:6px;right:6px;left:auto;width:250px;max-width:250px;font-size:16px;line-height:1.3;padding:6px 8px;z-index:99999;border-radius:10px;transform:scale(.55);transform-origin:top right';/*gpuHaalBox-sikoda*/d.style.background=(x.gpu1.judaa&&x.gpu2.judaa)?'#00c853':((x.gpu1.judaa||x.gpu2.judaa)?'#ef6c00':'#c62828')}).catch(e=>{document.getElementById('gpuHaalBox').textContent='GPU haal nahi mila'})}
+setInterval(banao,1000);banao()})();

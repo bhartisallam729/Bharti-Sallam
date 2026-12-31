@@ -62,7 +62,10 @@ $('login-form').addEventListener('submit', async event => {
     $('login-form').hidden = true;
     $('register-form').hidden = true;
     $('logout').hidden = false;
-    showMessage('Login successful.');
+    showMessage('Login successful. Opening Studio...');
+    setTimeout(() => {
+      window.location.assign('/');
+    }, 700);
   } catch (error) {
     showMessage(error.message);
   }

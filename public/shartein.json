@@ -1,0 +1,51 @@
+{
+  "app": "SHIVAM AI MUSIC STUDIO",
+  "copyApp": false,
+  "allWorld": true,
+  "models": [
+    "ACE-Step 1.5",
+    "YuE",
+    "DiffRhythm",
+    "SongGeneration",
+    "HeartMuLa",
+    "MusicGen",
+    "MusicGen Stereo",
+    "Stable Audio Open",
+    "JASCO",
+    "AudioLDM 2",
+    "InspireMusic",
+    "Bark"
+  ],
+  "voice": {
+    "mahila": true,
+    "purush": true,
+    "dono": true,
+    "demandKeHisabSe": true,
+    "robotAwaz": false,
+    "computerAwaz": false,
+    "asliInsaanJaisi": true,
+    "singerJaisa": true,
+    "youtubeJaisa": true,
+    "kisiSingerKiCopy": false
+  },
+  "shartein": {
+    "copyright": false,
+    "nayaGana": true,
+    "copy": false,
+    "harBhasha": true,
+    "totalLanguages": 7928,
+    "pehleAdd": 1700,
+    "minutes": 39,
+    "tukde": [
+      10,
+      10,
+      10,
+      9
+    ],
+    "autoJudenge": true,
+    "free": true,
+    "unlimited": true,
+    "ekClick": true,
+    "puranaDelete": false
+  }
+}

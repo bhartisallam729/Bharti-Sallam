@@ -1,0 +1,48 @@
+{
+  "gpu": "Tesla T4 x2",
+  "gpu2": "Tesla T4 x2",
+  "totalLanguages": 7928,
+  "firstAddLanguages": 1700,
+  "unlimitedLanguage": true,
+  "photo": true,
+  "video": true,
+  "minutes": 39,
+  "chunkMinutes": 10,
+  "chunks": [
+    10,
+    10,
+    10,
+    9
+  ],
+  "autoJoin": true,
+  "free": true,
+  "unlimited": true,
+  "copyright": false,
+  "permanent": true,
+  "models": [
+    "ACE-Step 1.5",
+    "YuE",
+    "DiffRhythm",
+    "SongGeneration",
+    "HeartMuLa",
+    "MusicGen",
+    "MusicGen Stereo",
+    "Stable Audio Open",
+    "JASCO",
+    "AudioLDM 2",
+    "InspireMusic",
+    "Bark"
+  ],
+  "voice": {
+    "mahila": true,
+    "purush": true,
+    "dono": true,
+    "demandKeHisabSe": true,
+    "robotAwaz": false,
+    "computerAwaz": false,
+    "asliInsaanJaisi": true,
+    "singerJaisa": true,
+    "youtubeJaisa": true,
+    "kisiSingerKiCopy": false
+  }
+}

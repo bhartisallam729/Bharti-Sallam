@@ -1,0 +1,17 @@
+{
+  "engine": "hybrid",
+  "model": "ACE-Step 1.5",
+  "singerEngine": "soulx-singer",
+  "awaz": "dono",
+  "pehle": "purush",
+  "phir": "mahila",
+  "bhasha": "hi",
+  "minutes": 39,
+  "tukde": [
+    10,
+    10,
+    10,
+    9
+  ],
+  "copyright": false
+}

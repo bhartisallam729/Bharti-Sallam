@@ -5,7 +5,7 @@
   "description": "SHIVAM AI MUSIC STUDIO",
   "scripts": {
     "test": "node --test --test-concurrency=1",
-    "start": "node src/server.js",
+    "start": "python3 auto-repair.py; node src/server.js",
     "check": "node --check src/server.js"
   },
   "engines": {

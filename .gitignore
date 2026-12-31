@@ -9,3 +9,6 @@ exports/
 /.audit_backups/
 *.bak
 *.backup*
+.gpu-worker.env
+.kaggle-token
+.gpu-seekha.json

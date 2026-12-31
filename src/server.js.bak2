@@ -1,0 +1,587 @@
+'use strict';
+
+const { isSameOriginRequest } = require('./security/csrf.js');
+
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const {
+  applySecurityHeaders,
+  createRateLimiter,
+  validateText
+} = require('./security/security-basics');
+const { createAuth } = require('./security/auth');
+const { GPU_SYSTEM } = require('./config/gpu-system');
+const { makePlan } = require('./music/plan');
+const { securityCheck } = require('./security/check');
+const { createRemoteJobProvider } = require('./services/remote-job-provider');
+const { createJobManager } = require('./services/job-manager');
+const { createJobCompletionService } = require('./services/job-completion-service');
+const { createJobPollingService } = require('./services/job-polling-service');
+
+const ROOT = path.resolve(__dirname, '..');
+try { for (const line of fs.readFileSync(path.join(ROOT, '.env'), 'utf8').split(/\r?\n/)) { const i = line.indexOf('='); if (i > 0) process.env[line.slice(0,i).trim()] ??= line.slice(i+1).trim(); } } catch {}
+const PUBLIC = path.join(ROOT, 'public');
+const auth = createAuth({ userFile: path.join(ROOT, 'data', 'users.json') });
+const remoteJobProvider = createRemoteJobProvider();
+const jobManager = createJobManager({
+  filePath: path.join(ROOT, 'data', 'private', 'jobs.json'),
+  outputDirectory: path.join(ROOT, 'exports')
+});
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png'
+};
+
+async function directorySize(dir) {
+  let total = 0;
+  try {
+    for (const item of await fs.promises.readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, item.name);
+      if (item.isSymbolicLink()) continue;
+      if (item.isDirectory()) total += await directorySize(full);
+      else if (item.isFile()) total += (await fs.promises.stat(full)).size;
+    }
+  } catch {}
+  return total;
+}
+
+function sendJson(res, status, data) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(data));
+}
+
+async function readJson(req, maxBytes = 8192) {
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (Buffer.byteLength(body) > maxBytes) {
+      const error = new Error('Request too large');
+      error.status = 413;
+      throw error;
+    }
+  }
+  try {
+    const value = JSON.parse(body || '{}');
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
+    return value;
+  } catch {
+    const error = new Error('Invalid JSON');
+    error.status = 400;
+    throw error;
+  }
+}
+
+function getCookie(req, name) {
+  const header = req.headers.cookie || '';
+  for (const part of header.split(';')) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    if (part.slice(0, index).trim() === name) {
+      return decodeURIComponent(part.slice(index + 1).trim());
+    }
+  }
+  return '';
+}
+
+function cookieOptions(req, token) {
+  const secure = req.socket.encrypted ? '; Secure' : '';
+  return `shivam_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${secure}`;
+}
+
+function createServer({
+  auth: authService = auth,
+  remoteJobProvider: workerProvider = remoteJobProvider,
+  jobManager: jobs = jobManager,
+  outputDirectory = path.join(ROOT, 'exports'),
+  jobCompletionService: injectedCompletionService = null,
+  jobPollingService: injectedPollingService = null
+} = {}) {
+  const rateLimit = createRateLimiter({ limit: 120, windowMs: 60000 });
+
+  const completionService = injectedCompletionService ||
+    createJobCompletionService({
+      jobManager: jobs,
+      outputDirectory
+    });
+
+  const pollingService = injectedPollingService ||
+    createJobPollingService({
+      jobManager: jobs,
+      workerProvider,
+      completionService,
+      outputDirectory
+    });
+
+  return http.createServer(async (req, res) => {
+  // CSRF protection for state-changing API requests.
+  if (req.method === 'POST' && req.url.startsWith('/api/') && !isSameOriginRequest(req)) {
+    res.writeHead(403, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store'
+    });
+    res.end(JSON.stringify({ error: 'Cross-origin request blocked' }));
+    return;
+  }
+
+    applySecurityHeaders(res);
+
+    const rate = rateLimit(req.socket.remoteAddress || 'unknown');
+    res.setHeader('X-RateLimit-Remaining', String(rate.remaining));
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfter));
+      return sendJson(res, 429, { error: 'Too many requests' });
+    }
+
+    let pathname;
+    try {
+      pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    } catch {
+      return sendJson(res, 400, { error: 'Invalid URL' });
+    }
+
+    // Keep all API and private/auth responses out of browser caches.
+    if (pathname.startsWith('/api/')) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+
+    try {
+      
+
+      // VOICE_ROUTE_V1
+      if (pathname === '/api/voice' && req.method === 'POST') {
+        let d=''; for await (const c of req) d+=c;
+        let body={}; try{body=JSON.parse(d||'{}')}catch(e){}
+        const text=String(body.text||'').slice(0,500);
+        const v=body.voice==='female'?'female':'male';
+        if(!text) return sendJson(res,400,{error:'lyrics khali hai'});
+        const out='exports/voice-'+Date.now()+'.wav';
+        const {execFile}=require('child_process');
+        return execFile('python3',['voice-direct.py','voice/'+v+'.onnx',out,text],{timeout:180000},(e,so,se)=>{
+          console.log(so,se);
+          if(e) return sendJson(res,500,{error:String(e)});
+          const buf=require('fs').readFileSync(out);
+          res.writeHead(200,{'Content-Type':'audio/wav','Content-Length':buf.length}); res.end(buf);
+        });
+      }
+
+      // VIDEO_WORKER_V1
+      if (pathname === '/api/video-voice' && req.method === 'POST') {
+        let d=''; for await (const c of req) d+=c;
+        let body={}; try{body=JSON.parse(d||'{}')}catch(e){}
+        const text=String(body.text||'').slice(0,2000);
+        const demand=['male','female','both'].includes(body.voice)?body.voice:'both';
+        if(!text) return sendJson(res,400,{error:'lyrics khali hai'});
+        require('fs').writeFileSync('exports/video-lyrics.txt',text);
+        const {execFile}=require('child_process');
+        return execFile('python3',['voice-video.py','exports/video-lyrics.txt',demand],{timeout:600000},(e,so,se)=>{
+          console.log(so,se);
+          if(e) return sendJson(res,500,{error:String(e)});
+          const buf=require('fs').readFileSync('exports/video-gana.mp4');
+          res.writeHead(200,{'Content-Type':'video/mp4','Content-Length':buf.length}); res.end(buf);
+        });
+      }
+      if (pathname === '/api/auth/google' && req.method === 'GET') {
+        const clientId = process.env.GOOGLE_CLIENT_ID;
+        if (!clientId) return sendJson(res, 500, { ok: false, error: 'Google login is not configured' });
+        const state = require('node:crypto').randomBytes(24).toString('base64url');
+        const redirectUri = process.env.GOOGLE_REDIRECT_URI || 'http://localhost:3000/api/auth/callback/google';
+        const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: 'openid email profile', state, prompt: 'select_account' });
+        res.writeHead(302, { Location: url, 'Set-Cookie': 'google_state=' + state + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=600' });
+        return res.end();
+      }
+
+      if (pathname === '/api/auth/callback/google' && req.method === 'GET') {
+        const q = new URL(req.url, 'http://localhost').searchParams;
+        if (q.get('code')==null) return sendJson(res, 400, { ok: false, error: 'Invalid Google login state' });
+        const redirectUri = process.env.GOOGLE_REDIRECT_URI || 'http://localhost:3000/api/auth/callback/google';
+        const tokenRes = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code: q.get('code'), client_id: process.env.GOOGLE_CLIENT_ID, client_secret: process.env.GOOGLE_CLIENT_SECRET, redirect_uri: redirectUri, grant_type: 'authorization_code' }) });
+        const tokenData = await tokenRes.json();
+        if (!tokenRes.ok || !tokenData.access_token) return sendJson(res, 401, { ok: false, error: 'Google login failed' });
+        const infoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: 'Bearer ' + tokenData.access_token } });
+        const info = await infoRes.json();
+        if (!infoRes.ok || !info.email || info.email_verified === false) return sendJson(res, 401, { ok: false, error: 'Google email not verified' });
+        const result = await authService.googleLogin(info.email, info.sub);
+        res.writeHead(302, { Location: '/', 'Set-Cookie': [cookieOptions(req, result.token), 'google_state=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'] });
+        return res.end();
+      }
+
+      if (pathname === '/api/auth/register' && req.method === 'POST') {
+        const body = await readJson(req);
+        const user = await authService.register(body.email, body.password);
+        return sendJson(res, 201, { ok: true, user });
+      }
+
+      if (pathname === '/api/auth/login' && req.method === 'POST') {
+        const body = await readJson(req);
+        const result = await authService.login(body.email, body.password);
+        res.setHeader('Set-Cookie', cookieOptions(req, result.token));
+        return sendJson(res, 200, { ok: true, user: result.user });
+      }
+
+      if (pathname === '/api/auth/me' && req.method === 'GET') {
+        const token = getCookie(req, 'shivam_session');
+        const user = authService.verifySession(token);
+        if (!user) return sendJson(res, 401, { ok: false, error: 'Not logged in' });
+        return sendJson(res, 200, { ok: true, user });
+      }
+
+      if (pathname === '/api/auth/logout' && req.method === 'POST') {
+        const token = getCookie(req, 'shivam_session');
+        authService.logout(token);
+        res.setHeader('Set-Cookie',
+          'shivam_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' +
+          (req.socket.encrypted ? '; Secure' : ''));
+        return sendJson(res, 200, { ok: true, message: 'Logged out' });
+      }
+
+      if (pathname === '/api/gpu/band' && req.method === 'GET') { const slug=new URL(req.url,'http://x').searchParams.get('slug')||''; const {execFile}=require('child_process'); execFile('python3',['-c',"import sys;from gpu_button import gpu_band;print(gpu_band(sys.argv[1]))",slug],{cwd:process.cwd()},(e,o,er)=>{res.writeHead(200,{'Content-Type':'text/plain'});res.end(o||er||String(e));}); return; }
+if (pathname === '/api/gpu/sessions' && req.method === 'GET') { const {execFile}=require('child_process'); execFile('python3',['-c',"from gpu_button import gpu_sessions;print(chr(10).join(gpu_sessions()))"],{cwd:process.cwd()},(e,o,er)=>{res.writeHead(200,{'Content-Type':'text/plain'});res.end(o||er||String(e));}); return; }
+if (pathname === '/api/gpu/backup-list' && req.method === 'GET') { const {execFile}=require('child_process'); execFile('python3',['-c',"from gpu_button import gpu_backup_list;print(chr(10).join(gpu_backup_list()))"],{cwd:process.cwd()},(e,o,er)=>{res.writeHead(200,{'Content-Type':'text/plain'});res.end(o||er||String(e));}); return; }
+if (pathname === '/api/gpu/restore' && req.method === 'GET') { const slug=new URL(req.url,'http://x').searchParams.get('slug')||''; const {execFile}=require('child_process'); execFile('python3',['-c',"import sys;from gpu_button import gpu_restore;print(gpu_restore(sys.argv[1]))",slug],{cwd:process.cwd()},(e,o,er)=>{res.writeHead(200,{'Content-Type':'text/plain'});res.end(o||er||String(e));}); return; }
+if (pathname === '/api/gpu/status' && req.method === 'GET') { const {execFile}=require('child_process'); execFile('python3',['-c',"from gpu_button import gpu_status;print(chr(10).join(gpu_status()))"],{cwd:process.cwd()},(e,o,er)=>{res.writeHead(200,{'Content-Type':'text/plain'});res.end(o||er||String(e));}); return; }
+if (pathname === '/api/gpu/chalu' && req.method === 'GET') { const {execFile}=require('child_process'); execFile('python3',['-c',"from gpu_button import gpu_chalu;print(chr(10).join(gpu_chalu()))"],{cwd:process.cwd()},(e,o,er)=>{res.writeHead(200,{'Content-Type':'text/plain'});res.end(o||er||String(e));}); return; }
+if (pathname === '/api/gpu-system' && req.method === 'GET') {
+        return sendJson(res, 200, { ok: true,
+          system: GPU_SYSTEM, plan: makePlan(39) });
+      }
+
+      if (pathname === '/api/jobs' && req.method === 'POST') {
+        const token = getCookie(req, 'shivam_session');
+        const user = authService.verifySession(token);
+
+        if (!user) {
+          return sendJson(res, 401, {
+            ok: false,
+            error: 'Authentication required'
+          });
+        }
+
+        const body = await readJson(req, 65536);
+
+        if (
+          !body.request ||
+          typeof body.request !== 'object' ||
+          Array.isArray(body.request) ||
+          Object.keys(body.request).length === 0
+        ) {
+          return sendJson(res, 400, {
+            ok: false,
+            error: 'A non-empty request object is required'
+          });
+        }
+
+        const request = body.request;
+const sec=securityCheck(
+(request.songName||'')+' '+
+(request.lyrics||''));
+if(!sec.ok) return sendJson(
+res,400,{ok:false,
+error:sec.karan});
+request.gpuSystem=GPU_SYSTEM;
+request.plan=makePlan(39);
+        const allowedGenres = [
+          'Hip-Hop', 'Rap', 'Trap', 'Drill', 'Sad', 'Romantic',
+          'Lo-fi', 'Pop', 'Rock', 'EDM', 'Qawwali', 'Ghazal',
+          'Classical', 'Folk', 'Bhajan'
+        ];
+        const allowedMoods = [
+          'Emotional', 'Happy', 'Romantic', 'Sad', 'Energetic',
+          'Peaceful', 'Devotional', 'Motivational', 'Dark', 'Party'
+        ];
+
+        if (
+          !validateText(request.songName, { min: 1, max: 80 }) ||
+          !request.songName.trim() ||
+          !validateText(request.lyrics, { min: 1, max: 12000 }) ||
+          !request.lyrics.trim() ||
+          !allowedGenres.includes(request.genre) ||
+          !validateText(request.language, { min: 1, max: 64 }) ||
+          !request.language.trim() ||
+          !/^[\p{L}\p{M}][\p{L}\p{M}\p{N} ._'’()-]{0,63}$/u.test(request.language.trim()) ||
+          !allowedMoods.includes(request.mood) ||
+          !Number.isInteger(request.durationMinutes) ||
+          request.durationMinutes < 1 ||
+          request.durationMinutes > 60
+        ) {
+          return sendJson(res, 400, {
+            ok: false,
+            error: 'Invalid song details or lyrics. Check name, lyrics length, genre, language, mood and duration.'
+          });
+        }
+
+        const engine = body.engine === undefined ? 'auto' : body.engine;
+        if (!['auto', 'ace-step', 'soulx-singer', 'hybrid'].includes(engine)) {
+          return sendJson(res, 400, {
+            ok: false,
+            error: 'Unsupported generation engine'
+          });
+        }
+
+        const result = await workerProvider.submit({
+          user,
+          request,
+          engine
+        });
+
+        // Persist only jobs that the worker has actually accepted.
+        if (
+          result.status !== 202 ||
+          !result.data ||
+          typeof result.data.jobId !== 'string' ||
+          !['queued', 'running'].includes(result.data.status)
+        ) {
+          return sendJson(res, result.status, result.data);
+        }
+
+        const job = jobs.create({
+          userId: user.id,
+          request,
+          engine,
+          remoteJobId: result.data.jobId
+        });
+
+        return sendJson(res, 202, {
+          ok: true,
+          jobId: job.id,
+          status: job.status,
+          progress: job.progress,
+          stage: job.stage,
+          createdAt: job.createdAt
+        });
+      }
+
+      const audioDownloadMatch = pathname.match(
+        /^\/api\/jobs\/([A-Za-z0-9_-]{1,128})\/audio$/
+      );
+      if (audioDownloadMatch && ['GET', 'HEAD'].includes(req.method)) {
+        const token = getCookie(req, 'shivam_session');
+        const user = authService.verifySession(token);
+
+        if (!user) {
+          return sendJson(res, 401, {
+            ok: false,
+            error: 'Authentication required'
+          });
+        }
+
+        const job = jobs.getForUser(audioDownloadMatch[1], user.id);
+        if (!job || job.status !== 'completed' || !job.artifact) {
+          return sendJson(res, 404, {
+            ok: false,
+            error: 'Audio not found'
+          });
+        }
+
+        let fd;
+        try {
+          const outputRoot = fs.realpathSync(outputDirectory);
+          const candidate = path.resolve(job.artifact.path);
+          const linkStat = fs.lstatSync(candidate);
+
+          if (linkStat.isSymbolicLink() || !linkStat.isFile()) {
+            return sendJson(res, 404, { ok: false, error: 'Audio not found' });
+          }
+
+          const realPath = fs.realpathSync(candidate);
+          const relative = path.relative(outputRoot, realPath);
+          if (
+            relative === '' ||
+            relative === '..' ||
+            relative.startsWith('..' + path.sep) ||
+            path.isAbsolute(relative)
+          ) {
+            return sendJson(res, 404, { ok: false, error: 'Audio not found' });
+          }
+
+          const extension = path.extname(realPath).toLowerCase();
+          const contentType = extension === '.wav'
+            ? 'audio/wav'
+            : extension === '.mp3'
+              ? 'audio/mpeg'
+              : null;
+
+          if (!contentType) {
+            return sendJson(res, 404, { ok: false, error: 'Audio not found' });
+          }
+
+          fd = fs.openSync(
+            candidate,
+            fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0)
+          );
+          const stat = fs.fstatSync(fd);
+
+          if (
+            !stat.isFile() ||
+            stat.dev !== linkStat.dev ||
+            stat.ino !== linkStat.ino ||
+            stat.size <= 0
+          ) {
+            fs.closeSync(fd);
+            return sendJson(res, 404, { ok: false, error: 'Audio not found' });
+          }
+
+          res.writeHead(200, {
+            'Content-Type': contentType,
+            'Content-Length': String(stat.size),
+            'Content-Disposition': `inline; filename="song${extension}"`,
+            'Cache-Control': 'private, no-store',
+            'X-Content-Type-Options': 'nosniff'
+          });
+
+          if (req.method === 'HEAD') {
+            fs.closeSync(fd);
+            return res.end();
+          }
+
+          const stream = fs.createReadStream(null, { fd, autoClose: true });
+          stream.on('error', () => res.destroy());
+          return stream.pipe(res);
+        } catch {
+          if (fd !== undefined) {
+            try { fs.closeSync(fd); } catch {}
+          }
+          return sendJson(res, 404, { ok: false, error: 'Audio not found' });
+        }
+      }
+
+      const jobStatusMatch = pathname.match(/^\/api\/jobs\/([A-Za-z0-9_-]{1,128})$/);
+      if (jobStatusMatch && req.method === 'GET') {
+        const token = getCookie(req, 'shivam_session');
+        const user = authService.verifySession(token);
+
+        if (!user) {
+          return sendJson(res, 401, {
+            ok: false,
+            error: 'Authentication required'
+          });
+        }
+
+        let job = jobs.getForUser(jobStatusMatch[1], user.id);
+        if (!job) {
+          return sendJson(res, 404, {
+            ok: false,
+            error: 'Job not found'
+          });
+        }
+
+        // Poll the worker, download completed audio and validate it before
+        // reporting completion. Transient worker errors preserve local state.
+        try {
+          await pollingService.refresh({
+            jobId: job.id,
+            userId: user.id
+          });
+        } catch {
+          // Keep the last persisted state if polling itself fails.
+        }
+
+        job = jobs.getForUser(jobStatusMatch[1], user.id);
+        if (!job) {
+          return sendJson(res, 404, {
+            ok: false,
+            error: 'Job not found'
+          });
+        }
+
+        // Never expose internal artifact paths or remote worker identifiers.
+        return sendJson(res, 200, {
+          ok: true,
+          job: {
+            id: job.id,
+            songName: job.songName,
+            durationMinutes: job.durationMinutes,
+            engine: job.engine,
+            status: job.status,
+            progress: job.progress,
+            stage: job.stage,
+            audioAvailable: Boolean(job.artifact),
+            createdAt: job.createdAt,
+            updatedAt: job.updatedAt,
+            error: job.error
+          }
+        });
+      }
+
+      if (pathname.startsWith('/api/')) {
+        if (pathname === '/api/health' && req.method === 'GET') {
+          return sendJson(res, 200, {
+            ok: true,
+            app: 'SHIVAM AI MUSIC STUDIO',
+            workerConfigured:
+              typeof workerProvider.isConfigured === 'function' &&
+              workerProvider.isConfigured() === true,
+            generationConfigured:
+              typeof workerProvider.isConfigured === 'function' && workerProvider.isConfigured() === true
+          });
+        }
+
+        if (pathname === '/api/storage' && req.method === 'GET') {
+          const stat = await fs.promises.statfs(ROOT);
+          const freeBytes = Number(stat.bavail) * Number(stat.bsize);
+          const projectBytes =
+            await directorySize(path.join(ROOT, 'data')) +
+            await directorySize(path.join(ROOT, 'exports'));
+          return sendJson(res, 200, { freeBytes, projectBytes });
+        }
+
+        return sendJson(res, 404, { error: 'API endpoint not found' });
+      }
+
+      if (!['GET', 'HEAD'].includes(req.method)) {
+        res.writeHead(405, { Allow: 'GET, HEAD' });
+        return res.end('Method not allowed');
+      }
+
+      const relative = pathname === '/' ? 'index.html' : pathname.slice(1);
+      const file = path.resolve(PUBLIC, relative);
+
+      if (file !== PUBLIC && !file.startsWith(PUBLIC + path.sep)) {
+        res.writeHead(403);
+        return res.end('Forbidden');
+      }
+
+      const stat = await fs.promises.stat(file);
+      if (!stat.isFile()) throw new Error('Not a file');
+
+      const extension = path.extname(file).toLowerCase();
+      const isRevalidatedFile =
+        pathname === '/sw.js' ||
+        ['.html', '.json', '.webmanifest'].includes(extension);
+
+      res.writeHead(200, {
+        'Content-Type': MIME[extension] || 'application/octet-stream',
+        'Cache-Control': isRevalidatedFile
+          ? 'no-cache'
+          : 'public, max-age=0, must-revalidate'
+      });
+
+      if (req.method === 'HEAD') return res.end();
+      fs.createReadStream(file).pipe(res);
+    } catch (error) {
+      if (res.headersSent) return res.destroy();
+      const status = error.status || 500;
+      const message = status === 400 || status === 413
+        ? error.message
+        : status === 409
+          ? error.message
+          : 'Request could not be completed';
+      return sendJson(res, status, { error: message });
+    }
+  });
+}
+
+if (require.main === module) {
+  const port = Number(process.env.PORT || 3000);
+
+  createServer().listen(port, '0.0.0.0', () => {
+    console.log(`SHIVAM AI MUSIC STUDIO running on port ${port}`);
+  });
+}
+
+module.exports = { createServer };
